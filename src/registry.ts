@@ -48,10 +48,6 @@ export function auditEntry(entry: Entry): AuditRow {
   return { old_url: entry.old_url, new_url: entry.new_url, folder: entry.folder, issues: [...issues, ...seoIssues(entry)] };
 }
 
-export function findings(entry: Entry): string[] {
-  return auditEntry(entry).issues.map(issue => issue.label);
-}
-
 function normalizeUrl(value: string) {
   const url = new URL(value.trim());
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
@@ -93,17 +89,18 @@ export function previewCsv(source: string, existing: Entry[]) {
 
 export function exportReport(entries: Entry[]) {
   const rows = entries.flatMap(entry => {
-    const issues = findings(entry);
+    const { issues } = auditEntry(entry);
     if (!issues.length) return [];
     const chain = entry.redirectCheck?.hops.map(hop => hop.status + ' ' + hop.url).join(' → ');
     return [[
-      entry.old_url, entry.new_url, entry.folder, issues.join(' · '),
+      entry.old_url, entry.new_url, entry.folder, issues.map(issue => issue.label).join(' · '),
+      issues.some(issue => issue.severity === 'blocker') ? 'Блокер' : 'Нужна проверка',
       entry.note ?? '', entry.reviewedAt ?? '', entry.redirectCheck?.reason ?? '', chain ?? '',
     ]];
   });
   // Табличный редактор может выполнить формулу из импортированной ячейки.
   const csv = Papa.unparse({
-    fields: ['old_url', 'new_url', 'folder', 'issues', 'note', 'reviewed_at', 'redirect_result', 'redirect_chain'],
+    fields: ['old_url', 'new_url', 'folder', 'issues', 'severity', 'note', 'reviewed_at', 'redirect_result', 'redirect_chain'],
     data: rows,
   }, { escapeFormulae: true });
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));

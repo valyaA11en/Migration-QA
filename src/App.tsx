@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { RegistryConflict, listProjects, requestRegistry } from './api';
@@ -7,14 +7,14 @@ import { RunHistory } from './RunHistory';
 import { ImportPanel } from './ImportPanel';
 import { createDemo } from './demo';
 import { inspectFolder } from './batch';
-import { exportReport, findings, type Entry } from './registry';
+import { auditEntry, exportReport, type Entry } from './registry';
 import { Comparison } from './Comparison';
-import { auditEntry } from './registry';
 import { releaseStatus } from './audit';
 import { SitemapPanel } from './SitemapPanel';
 import { SeoImport } from './SeoImport';
 
 const pageSize = 25;
+const emptyEntries: Entry[] = [];
 
 export function App() {
   const [params, setParams] = useSearchParams();
@@ -26,18 +26,26 @@ export function App() {
     setParams(id === 'default' ? {} : { project: id });
   }
 
-  return <main>
-    {projects.isPending && <p role="status">Загружаем проекты…</p>}
-    {projects.isError && <p role="alert">{projects.error.message} <button onClick={() => projects.refetch()}>Повторить</button></p>}
-    {projects.isSuccess && !active && <p role="alert">Проект не найден. <button onClick={() => select('default')}>Открыть основной проект</button></p>}
-    {active && <>
-      <ProjectPicker projects={projects.data ?? []} active={active} select={select} />
-      <Registry key={active.id} project={active.id} />
-    </>}
-  </main>;
+  return <>
+    <header className="masthead"><div className="masthead-inner">
+      <h1>Migration QA</h1>
+      {active && <nav aria-label="Разделы проекта">
+        <a href="#registry">Реестр</a><a href="#tools">Импорт и сверка</a><a href="#history">Прогоны</a>
+      </nav>}
+    </div></header>
+    <main>
+      {projects.isPending && <p role="status">Загружаем проекты…</p>}
+      {projects.isError && <p role="alert">{projects.error.message} <button onClick={() => projects.refetch()}>Повторить</button></p>}
+      {projects.isSuccess && !active && <p role="alert">Проект не найден. <button onClick={() => select('default')}>Открыть основной проект</button></p>}
+      {active && <>
+        <ProjectPicker projects={projects.data ?? []} active={active} select={select} />
+        <Registry key={active.id} project={active.id} name={active.name} />
+      </>}
+    </main>
+  </>;
 }
 
-function Registry({ project }: { project: string }) {
+function Registry({ project, name }: { project: string; name: string }) {
   const queryKey = ['registry', project];
   const client = useQueryClient();
   const registry = useQuery({ queryKey, queryFn: ({ signal }) => requestRegistry(signal, undefined, project) });
@@ -53,21 +61,22 @@ function Registry({ project }: { project: string }) {
   const batchController = useRef<AbortController | null>(null);
   const [batch, setBatch] = useState<{ total: number; completed: number; running: boolean; message?: string }>();
   useEffect(() => () => batchController.current?.abort(), []);
-  const entries = registry.data?.entries ?? [];
+  const entries = registry.data?.entries ?? emptyEntries;
   const busy = save.isPending || !!batch?.running;
   const search = params.get('q') ?? '';
   const folder = params.get('folder') ?? '';
   const status = params.get('status') ?? '';
   const selected = entries.find(entry => entry.id === params.get('entry'));
   const folders = [...new Set(entries.map(entry => entry.folder))].sort();
-  const audit = entries.map(auditEntry);
+  const audit = useMemo(() => entries.map(auditEntry), [entries]);
   const scopedAudit = audit.filter(row => !folder || row.folder === folder);
   const release = releaseStatus(scopedAudit);
-  const remaining = audit.filter(row => row.issues.length).length;
+  const openUrls = new Set(audit.filter(row => row.issues.length).map(row => row.old_url));
+  const remaining = openUrls.size;
   const filtered = entries.filter(entry => {
     const matchesText = [entry.old_url, entry.new_url, entry.folder]
       .some(value => value.toLowerCase().includes(search.trim().toLowerCase()));
-    const pending = findings(entry).length > 0;
+    const pending = openUrls.has(entry.old_url);
     return matchesText && (!folder || folder === entry.folder) &&
       (status === 'pending' ? pending : status !== 'done' || !pending);
   });
@@ -113,73 +122,81 @@ function Registry({ project }: { project: string }) {
 
   return (
     <div className="workspace">
-      <header>
-        <div><h1>Migration QA</h1><p>Реестр проверок перед переносом сайта</p></div>
+      <header className="registry-header">
+        <div><h2>{name}</h2><p>Реестр проверок перед переносом сайта</p></div>
         <button disabled={!remaining || save.isPending} onClick={() => exportReport(entries)}>Скачать отчёт CSV</button>
       </header>
       {registry.isPending && <p role="status">Загружаем реестр…</p>}
       {registry.isError && <p role="alert">{registry.error.message} <button onClick={() => registry.refetch()}>Повторить</button></p>}
       {registry.isSuccess && <>
-        <ImportPanel entries={entries} busy={busy} save={saveEntries} />
-        {!entries.length && <button disabled={busy} onClick={() => saveEntries(createDemo())}>Загрузить демо-реестр</button>}
+        <div className="workspace-grid">
+          <section className="panel registry" id="registry">
+            <h2>Страницы</h2>
+            <p aria-live="polite">Осталось проверить: <strong>{remaining}</strong> из {entries.length}</p>
+            <div className="filters">
+              <label>Поиск <input value={search} onChange={event => changeParam('q', event.target.value)} placeholder="URL или папка" /></label>
+              <label>Папка <select value={folder} onChange={event => changeParam('folder', event.target.value)}>
+                <option value="">Все папки</option>
+                {folders.map(value => <option key={value}>{value}</option>)}
+              </select></label>
+              <label>Статус <select value={status} onChange={event => changeParam('status', event.target.value)}>
+                <option value="">Все статусы</option><option value="pending">Нужно проверить</option><option value="done">Проверено</option>
+              </select></label>
+            </div>
+            <aside className="release" aria-label="Готовность к релизу" data-state={release.blockers ? 'blocked' : undefined}>
+              <strong>{release.verdict}</strong>
+              <span>Блокеры: {release.blockers}</span>
+              <span>На проверке: {release.review}</span>
+              <span>Готово: {release.ready}</span>
+            </aside>
+            <div className="batch">
+              <button className="secondary" disabled={busy || !entries.some(row => !folder || row.folder === folder)}
+                onClick={() => void runBatch()}>{folder ? 'Проверить редиректы в папке' : 'Проверить все редиректы'}</button>
+              {batch?.running && <button onClick={() => batchController.current?.abort()}>Остановить</button>}
+              {batch && <p role="status">{batch.completed} из {batch.total}. {batch.message}</p>}
+            </div>
+            {selected && <Comparison key={selected.id + selected.new_url} entry={selected} busy={busy}
+              close={() => {
+                changeParam('entry', '');
+                document.getElementById('row-' + selected.id)?.focus();
+              }}
+              update={entry => saveEntries(entries.map(row => row.id === entry.id ? entry : row))} />}
+            <div className="table-scroll" role="region" aria-label="Таблица страниц" tabIndex={0}>
+              <table>
+                <thead><tr><th>Страница</th><th>Папка</th><th>Формы</th><th>Счётчики</th><th>Редирект</th><th>Статус</th></tr></thead>
+                <tbody>{filtered.slice((page - 1) * pageSize, page * pageSize).map(entry => (
+                  <tr key={entry.id}>
+                    <th scope="row"><button className="link" id={'row-' + entry.id} aria-expanded={selected?.id === entry.id} onClick={() => changeParam('entry', entry.id)}>{entry.old_url}</button><small>{entry.new_url}</small></th>
+                    <td>{entry.folder}</td>
+                    <td>{entry.before && entry.after ? `${entry.before.forms} → ${entry.after.forms}` : 'Ожидает HTML'}</td>
+                    <td>{entry.before && entry.after ? `${entry.before.counters.length} → ${entry.after.counters.length}` : 'Ожидает HTML'}</td>
+                    <td>{entry.redirect === 'ok' ? 'Проверен' : entry.redirect === 'issue' ? 'Ошибка' : 'Ожидает проверки'}</td>
+                    <td><span className={openUrls.has(entry.old_url) ? 'pending' : 'done'}>{openUrls.has(entry.old_url) ? 'Нужно проверить' : 'Проверено'}</span></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            {!filtered.length && <p>{entries.length ? 'По этим фильтрам страниц нет.' : 'Загрузите CSV, чтобы начать проверку.'}</p>}
+            {pageCount > 1 && <nav aria-label="Страницы реестра">
+              <button disabled={page === 1} onClick={() => changeParam('page', String(page - 1))}>Назад</button>
+              <span>{page} / {pageCount}</span>
+              <button disabled={page === pageCount} onClick={() => changeParam('page', String(page + 1))}>Дальше</button>
+            </nav>}
+          </section>
 
-        <section className="panel">
-          <h2>Страницы</h2>
-          <p aria-live="polite">Осталось проверить: <strong>{remaining}</strong> из {entries.length}</p>
-          <div className="filters">
-            <label>Поиск <input value={search} onChange={event => changeParam('q', event.target.value)} placeholder="URL или папка" /></label>
-            <label>Папка <select value={folder} onChange={event => changeParam('folder', event.target.value)}>
-              <option value="">Все папки</option>
-              {folders.map(value => <option key={value}>{value}</option>)}
-            </select></label>
-            <label>Статус <select value={status} onChange={event => changeParam('status', event.target.value)}>
-              <option value="">Все статусы</option><option value="pending">Нужно проверить</option><option value="done">Проверено</option>
-            </select></label>
-          </div>
-          <aside className="release" aria-label="Готовность к релизу">
-            <strong>{release.verdict}</strong>
-            <span>Блокеры: {release.blockers}</span>
-            <span>На проверке: {release.review}</span>
-            <span>Готово: {release.ready}</span>
+
+          <aside className="workspace-tools" id="tools" aria-label="Импорт и сверка">
+            <ImportPanel entries={entries} busy={busy} save={saveEntries} />
+            {!entries.length && <button className="secondary" disabled={busy} onClick={() => saveEntries(createDemo())}>Загрузить демо-реестр</button>}
+            <SeoImport entries={entries} busy={busy} save={saveEntries} />
+            <SitemapPanel entries={entries} />
           </aside>
-          <div className="batch">
-            <button disabled={busy || !entries.some(row => !folder || row.folder === folder)}
-              onClick={() => void runBatch()}>{folder ? 'Проверить редиректы в папке' : 'Проверить все редиректы'}</button>
-            {batch?.running && <button onClick={() => batchController.current?.abort()}>Остановить</button>}
-            {batch && <p role="status">{batch.completed} из {batch.total}. {batch.message}</p>}
+          <div className="history" id="history">
+            <RunHistory project={project} revision={registry.data.revision} disabled={busy || !entries.length} />
           </div>
-          {selected && <Comparison key={selected.id + selected.new_url} entry={selected} busy={busy}
-            close={() => changeParam('entry', '')}
-            update={entry => saveEntries(entries.map(row => row.id === entry.id ? entry : row))} />}
-          <div className="table-scroll">
-            <table>
-              <thead><tr><th>Страница</th><th>Папка</th><th>Формы</th><th>Счётчики</th><th>Редирект</th><th>Статус</th></tr></thead>
-              <tbody>{filtered.slice((page - 1) * pageSize, page * pageSize).map(entry => (
-                <tr key={entry.id}>
-                  <th scope="row"><button className="link" onClick={() => changeParam('entry', entry.id)}>{entry.old_url}</button><small>{entry.new_url}</small></th>
-                  <td>{entry.folder}</td>
-                  <td>{entry.before && entry.after ? `${entry.before.forms} → ${entry.after.forms}` : 'Ожидает HTML'}</td>
-                  <td>{entry.before && entry.after ? `${entry.before.counters.length} → ${entry.after.counters.length}` : 'Ожидает HTML'}</td>
-                  <td>{entry.redirect === 'ok' ? 'Проверен' : entry.redirect === 'issue' ? 'Ошибка' : 'Ожидает проверки'}</td>
-                  <td><span className={findings(entry).length ? 'pending' : 'done'}>{findings(entry).length ? 'Нужно проверить' : 'Проверено'}</span></td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
-          {!filtered.length && <p>{entries.length ? 'По этим фильтрам страниц нет.' : 'Загрузите CSV, чтобы начать проверку.'}</p>}
-          {pageCount > 1 && <nav aria-label="Страницы реестра">
-            <button disabled={page === 1} onClick={() => changeParam('page', String(page - 1))}>Назад</button>
-            <span>{page} / {pageCount}</span>
-            <button disabled={page === pageCount} onClick={() => changeParam('page', String(page + 1))}>Дальше</button>
-          </nav>}
-        </section>
-
-
-        <SeoImport entries={entries} busy={busy} save={saveEntries} />
-        <SitemapPanel entries={entries} />
-        <RunHistory project={project} revision={registry.data.revision} disabled={busy || !entries.length} />
+        </div>
         {save.isError && <p role="alert">{save.error.message}</p>}
-      </>}
-    </div>
-  );
-}
+        </>}
+      </div>
+    );
+  }

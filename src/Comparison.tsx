@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { inspectHtml } from './inspectHtml';
 import { auditEntry, type Entry } from './registry';
 
@@ -12,6 +12,8 @@ type Props = {
 export function Comparison({ entry, busy, close, update }: Props) {
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => card.current?.focus(), []);
   const { issues } = auditEntry(entry);
   async function upload(side: 'before' | 'after', file?: File) {
     if (!file) return;
@@ -32,7 +34,7 @@ export function Comparison({ entry, busy, close, update }: Props) {
   }
 
   return (
-    <section className="panel comparison" aria-labelledby="comparison-title">
+    <section className="panel comparison" ref={card} tabIndex={-1} aria-labelledby="comparison-title">
       <div className="section-header"><h2 id="comparison-title">Сравнение страниц</h2><button disabled={reading} onClick={close}>Закрыть</button></div>
       <div className="columns">
         {(['before', 'after'] as const).map(side => {
