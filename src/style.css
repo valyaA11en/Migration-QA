@@ -1,0 +1,41 @@
+:root {
+  font: 16px/1.5 Inter, system-ui, sans-serif;
+  color: #172a26;
+  background: #edf2ef;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(1200px, calc(100% - 32px)); margin: 36px auto; }
+header, .section-header, .filters, nav { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+header, .section-header { justify-content: space-between; }
+header { background: #173a32; color: #fff; padding: 28px; border-radius: 16px; }
+h1, h2, h3 { margin: 0 0 8px; line-height: 1.2; }
+p { margin: 8px 0 16px; }
+header p { color: #c8ddd3; margin-bottom: 0; }
+.panel { background: white; border: 1px solid #d5e0da; border-radius: 14px; padding: 24px; margin-block: 18px; }
+button, input, select { font: inherit; max-width: 100%; }
+button { cursor: pointer; border: 1px solid #27624e; border-radius: 8px; background: #27624e; color: white; padding: 7px 12px; }
+header button { background: #d3ebdd; border-color: #d3ebdd; color: #173a32; }
+button:disabled { opacity: .55; cursor: default; }
+label { display: grid; gap: 4px; font-size: .9rem; }
+input, select { padding: 7px 10px; border: 1px solid #aebfb7; border-radius: 7px; background: #fff; color: inherit; }
+:focus-visible { outline: 3px solid #146daf; outline-offset: 3px; }
+.table-scroll { overflow-x: auto; margin: 16px 0; }
+table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; }
+thead { background: #f0f5f2; }
+th, td { padding: 10px; border-bottom: 1px solid #e0e9e4; }
+tbody th { width: 35%; }
+small { display: block; font-weight: normal; color: #496258; overflow-wrap: anywhere; }
+.link { background: none; border: none; color: #146048; padding: 0; text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
+.pending, .done { display: inline-block; padding: 3px 8px; border-radius: 8px; font-size: .85rem; }
+.pending { background: #fff0d6; color: #6a410b; }
+.done { background: #dff3e7; color: #1b593c; }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; margin: 16px 0; }
+article { min-width: 0; padding: 16px; border-radius: 8px; background: #edf4ef; overflow-wrap: anywhere; }
+article label { margin-top: 12px; }
+a { color: #145a45; }
+dt { font-weight: 600; }
+dd { margin: 0 0 8px; }
+.errors { max-height: 180px; overflow: auto; }
+[role="alert"] { color: #9c2926; }
+@media (max-width: 540px) { main { margin: 16px auto; } .panel, header { padding: 16px; } }

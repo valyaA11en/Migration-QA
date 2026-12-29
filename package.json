@@ -1,20 +1,31 @@
 {
-  "name": "migration-qa",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build"
-  },
-  "dependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
-  "devDependencies": {
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "typescript": "~5.8.3",
-    "vite": "^6.4.0"
-  }
+    "name":  "migration-qa",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "scripts":  {
+                    "dev":  "vite --host 127.0.0.1",
+                    "build":  "tsc --noEmit \u0026\u0026 vite build",
+                    "test:e2e":  "playwright test"
+                },
+    "dependencies":  {
+                         "@tanstack/react-query":  "^5.109.0",
+                         "papaparse":  "^5.7.2",
+                         "parse5":  "^8.1.1",
+                         "react":  "^19.0.0",
+                         "react-dom":  "^19.0.0",
+                         "react-router-dom":  "^7.18.8",
+                         "zod":  "^4.6.7"
+                     },
+    "devDependencies":  {
+                            "@playwright/test":  "^1.61.1",
+                            "@types/papaparse":  "^5.5.3",
+                            "@types/react":  "^19.0.0",
+                            "@types/react-dom":  "^19.0.0",
+                            "typescript":  "~5.8.3",
+                            "vite":  "^6.4.0"
+                        },
+    "engines":  {
+                    "node":  "\u003e=22"
+                }
 }
