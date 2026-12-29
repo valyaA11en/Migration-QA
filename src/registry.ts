@@ -1,4 +1,5 @@
 import Papa from 'papaparse';
+import { seoIssues, type AuditRow, type Issue } from './audit';
 
 export type Entry = {
   id: string;
@@ -21,28 +22,34 @@ export type RedirectCheck = {
   reason: string;
 };
 
-export type Snapshot = { forms: number; counters: string[] };
+export type SeoSnapshot = { title: string; h1: string[]; canonical: string; robots: string[] };
+export type Snapshot = { forms: number; counters: string[]; seo?: SeoSnapshot };
 
-export function findings(entry: Entry): string[] {
+export function auditEntry(entry: Entry): AuditRow {
   const { before, after, redirect, delivery } = entry;
-  const issues: string[] = [];
-  if (!before || !after) issues.push('Нужны оба HTML-снимка');
+  const issues: Issue[] = [];
+  const add = (code: string, label: string, severity: Issue['severity'] = 'review') => issues.push({ code, label, severity });
+  if (!before || !after) add('html-pending', 'Нужны оба HTML-снимка');
   if (before && after) {
-    if (before.forms !== after.forms) issues.push('Изменилось количество форм');
+    if (before.forms !== after.forms) add('forms-count', 'Изменилось количество форм', before.forms > 0 && after.forms === 0 ? 'blocker' : 'review');
     const providerOf = (counter: string) => counter.split(' #')[0];
     const missing = before.counters.filter(counter =>
       !after.counters.some(candidate => providerOf(candidate) === providerOf(counter)));
     const wrongIds = before.counters.filter(counter => counter.includes(' #') &&
       after.counters.some(candidate => providerOf(candidate) === providerOf(counter)) &&
       !after.counters.includes(counter));
-    if (missing.length) issues.push('Пропали счётчики: ' + missing.join(', '));
-    if (wrongIds.length) issues.push('Не найдены прежние ID: ' + wrongIds.join(', '));
+    if (missing.length) add('counter-missing', 'Пропали счётчики: ' + missing.join(', '));
+    if (wrongIds.length) add('counter-id', 'Не найдены прежние ID: ' + wrongIds.join(', '));
   }
-  if (redirect !== 'ok') issues.push(redirect ? 'Ошибка редиректа' : 'Проверить редирект');
+  if (redirect !== 'ok') add('redirect-' + (redirect ?? 'pending'), redirect ? 'Ошибка редиректа' : 'Проверить редирект', redirect ? 'blocker' : 'review');
   if ((before?.forms || after?.forms || delivery) && delivery !== 'ok') {
-    issues.push(delivery ? 'Ошибка доставки заявки' : 'Проверить доставку заявки');
+    add('delivery-' + (delivery ?? 'pending'), delivery ? 'Ошибка доставки заявки' : 'Проверить доставку заявки', delivery ? 'blocker' : 'review');
   }
-  return issues;
+  return { old_url: entry.old_url, new_url: entry.new_url, folder: entry.folder, issues: [...issues, ...seoIssues(entry)] };
+}
+
+export function findings(entry: Entry): string[] {
+  return auditEntry(entry).issues.map(issue => issue.label);
 }
 
 function normalizeUrl(value: string) {

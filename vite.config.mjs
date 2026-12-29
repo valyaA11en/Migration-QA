@@ -13,6 +13,10 @@ const address = z.string().max(4096).url().refine(value => {
 const snapshot = z.object({
   forms: z.number().int().nonnegative(),
   counters: z.array(z.string().max(80)).max(100),
+  seo: z.object({
+    title: z.string().max(1000), h1: z.array(z.string().max(1000)).max(20),
+    canonical: z.string().max(4096), robots: z.array(z.string().max(500)).max(20),
+  }).optional(),
 });
 const registry = z.array(z.object({
   id: z.string().uuid(),

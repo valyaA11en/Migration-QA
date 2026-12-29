@@ -7,6 +7,10 @@ import { createDemo } from './demo';
 import { inspectFolder } from './batch';
 import { exportReport, findings, type Entry } from './registry';
 import { Comparison } from './Comparison';
+import { auditEntry } from './registry';
+import { releaseStatus } from './audit';
+import { SitemapPanel } from './SitemapPanel';
+import { SeoImport } from './SeoImport';
 
 const queryKey = ['registry'];
 const pageSize = 25;
@@ -33,7 +37,10 @@ export function App() {
   const status = params.get('status') ?? '';
   const selected = entries.find(entry => entry.id === params.get('entry'));
   const folders = [...new Set(entries.map(entry => entry.folder))].sort();
-  const remaining = entries.filter(entry => findings(entry).length).length;
+  const audit = entries.map(auditEntry);
+  const scopedAudit = audit.filter(row => !folder || row.folder === folder);
+  const release = releaseStatus(scopedAudit);
+  const remaining = audit.filter(row => row.issues.length).length;
   const filtered = entries.filter(entry => {
     const matchesText = [entry.old_url, entry.new_url, entry.folder]
       .some(value => value.toLowerCase().includes(search.trim().toLowerCase()));
@@ -106,6 +113,12 @@ export function App() {
               <option value="">Все статусы</option><option value="pending">Нужно проверить</option><option value="done">Проверено</option>
             </select></label>
           </div>
+          <aside className="release" aria-label="Готовность к релизу">
+            <strong>{release.verdict}</strong>
+            <span>Блокеры: {release.blockers}</span>
+            <span>На проверке: {release.review}</span>
+            <span>Готово: {release.ready}</span>
+          </aside>
           <div className="batch">
             <button disabled={busy || !entries.some(row => !folder || row.folder === folder)}
               onClick={() => void runBatch()}>{folder ? 'Проверить редиректы в папке' : 'Проверить все редиректы'}</button>
@@ -139,6 +152,8 @@ export function App() {
         </section>
 
 
+        <SeoImport entries={entries} busy={busy} save={saveEntries} />
+        <SitemapPanel entries={entries} />
         {save.isError && <p role="alert">{save.error.message}</p>}
       </>}
     </main>
