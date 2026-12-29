@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getRun, listRuns, saveRun } from './api';
+import { getRun, listRuns, RegistryConflict, saveRun } from './api';
 import { compareRuns } from './runDiff';
 
 const displayDate = (value: string) => new Date(value).toLocaleString('ru-RU');
@@ -25,6 +25,9 @@ export function RunHistory({ project, revision, disabled }: { project: string; r
   });
   const capture = useMutation({
     mutationFn: (label: string) => saveRun(project, label, revision),
+    onError: error => {
+      if (error instanceof RegistryConflict) return client.invalidateQueries({ queryKey: ['registry', project] });
+    },
     onSuccess: async run => {
       await client.invalidateQueries({ queryKey });
       setName('');

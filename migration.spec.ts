@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ request, baseURL }) => {
@@ -111,4 +112,59 @@ test('демо, конфликт сохранения и синхронизац�
   await page.getByText('HTTP-цепочка', { exact: false }).click();
   await expect(page.getByText('Итоговый адрес отличается', { exact: true })).toBeVisible();
   await expect(page.getByText('301 · https://old.example/about/page-2')).toBeVisible();
+});
+
+test('SEO-блокер, sitemap, сравнение прогонов и изоляция проекта', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Новый проект' }).click();
+  await page.getByLabel('Название', { exact: true }).fill('SEO-релиз');
+  await page.getByRole('button', { name: 'Сохранить проект' }).click();
+  await expect(page.getByRole('heading', { name: 'SEO-релиз' })).toBeVisible();
+
+  await page.getByLabel('CSV с адресами').setInputFiles({
+    name: 'seo.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('old_url,new_url,folder\nhttps://old.example/about/,https://new.example/about/,about'),
+  });
+  await page.getByRole('button', { name: 'Сохранить импорт' }).click();
+  const snapshots = testInfo.outputPath('snapshots');
+  const old = join(snapshots, 'old', 'old.example', 'about');
+  const next = join(snapshots, 'new', 'new.example', 'about');
+  await mkdir(old, { recursive: true });
+  await mkdir(next, { recursive: true });
+  await writeFile(join(old, 'index.html'), '<title>О компании</title><h1>О компании</h1>');
+  await writeFile(join(next, 'index.html'), '<title>О компании</title><meta name="robots" content="noindex"><h1>О компании</h1>');
+  await page.getByLabel('Папка со снимками').setInputFiles(snapshots);
+  await expect(page.getByText('Релиз заблокирован')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  const runName = page.getByLabel('Название прогона');
+  const saveRun = page.getByRole('button', { name: 'Сохранить прогон' });
+  await runName.fill('До правки');
+  await saveRun.click();
+  await expect(page.getByText('Прогон сохранён.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'https://old.example/about/' }).click();
+  await expect(page.getByText('Новая страница закрыта через noindex')).toBeVisible();
+  await page.getByLabel('HTML · Новая страница').setInputFiles({
+    name: 'new.html', mimeType: 'text/html',
+    buffer: Buffer.from('<title>О компании</title><h1>О компании</h1>'),
+  });
+  await expect(page.getByText('Релиз заблокирован')).toHaveCount(0);
+  await runName.fill('После правки');
+  await saveRun.click();
+  await page.getByText('Закрыто · 1', { exact: true }).click();
+  await expect(page.getByText('https://old.example/about/ · Новая страница закрыта через noindex')).toBeVisible();
+
+  await page.getByLabel('Файл sitemap.xml').setInputFiles({
+    name: 'sitemap.xml', mimeType: 'application/xml',
+    buffer: Buffer.from('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://new.example/missing</loc></url></urlset>'),
+  });
+  await expect(page.getByText('Нет в реестре · 1')).toBeVisible();
+  await expect(page.getByText('Нет в sitemap · 1')).toBeVisible();
+
+  await page.getByRole('combobox', { name: /^Проект/ }).selectOption('default');
+  await expect(page.getByRole('heading', { name: 'Основной проект' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'https://old.example/about/' })).toHaveCount(0);
+  await expect(page.getByText('Закрыто · 1', { exact: true })).toHaveCount(0);
 });

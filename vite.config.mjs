@@ -141,6 +141,6 @@ function mountApi(server) {
 }
 
 export default defineConfig({
-  server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**'] } },
+  server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**', '**/*.sqlite*', '**/registry.json'] } },
   plugins: [{ name: 'migration-qa-api', configureServer: mountApi, configurePreviewServer: mountApi }],
 });
