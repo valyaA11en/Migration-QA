@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { RegistryConflict, requestRegistry } from './api';
+import { RegistryConflict, listProjects, requestRegistry } from './api';
+import { ProjectPicker, projectsKey } from './ProjectPicker';
+import { RunHistory } from './RunHistory';
 import { ImportPanel } from './ImportPanel';
 import { createDemo } from './demo';
 import { inspectFolder } from './batch';
@@ -12,14 +14,35 @@ import { releaseStatus } from './audit';
 import { SitemapPanel } from './SitemapPanel';
 import { SeoImport } from './SeoImport';
 
-const queryKey = ['registry'];
 const pageSize = 25;
 
 export function App() {
+  const [params, setParams] = useSearchParams();
+  const projects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal) });
+  const active = projects.data?.find(project => project.id === (params.get('project') ?? 'default'));
+
+  function select(id: string) {
+    if (active?.id === id) return;
+    setParams(id === 'default' ? {} : { project: id });
+  }
+
+  return <main>
+    {projects.isPending && <p role="status">Загружаем проекты…</p>}
+    {projects.isError && <p role="alert">{projects.error.message} <button onClick={() => projects.refetch()}>Повторить</button></p>}
+    {projects.isSuccess && !active && <p role="alert">Проект не найден. <button onClick={() => select('default')}>Открыть основной проект</button></p>}
+    {active && <>
+      <ProjectPicker projects={projects.data ?? []} active={active} select={select} />
+      <Registry key={active.id} project={active.id} />
+    </>}
+  </main>;
+}
+
+function Registry({ project }: { project: string }) {
+  const queryKey = ['registry', project];
   const client = useQueryClient();
-  const registry = useQuery({ queryKey, queryFn: ({ signal }) => requestRegistry(signal) });
+  const registry = useQuery({ queryKey, queryFn: ({ signal }) => requestRegistry(signal, undefined, project) });
   const save = useMutation({
-    mutationFn: (update: { entries: Entry[]; revision: string }) => requestRegistry(undefined, update),
+    mutationFn: (update: { entries: Entry[]; revision: string }) => requestRegistry(undefined, update, project),
     onError: error => {
       if (error instanceof RegistryConflict) return client.invalidateQueries({ queryKey });
     },
@@ -72,7 +95,7 @@ export function App() {
     const controller = new AbortController();
     batchController.current = controller;
     setBatch({ total: scope.length, completed: 0, running: true });
-    const { results, failure } = await inspectFolder(scope, controller.signal, completed => {
+    const { results, failure } = await inspectFolder(scope, project, controller.signal, completed => {
       setBatch({ total: scope.length, completed, running: true });
     });
     batchController.current = null;
@@ -89,7 +112,7 @@ export function App() {
   }
 
   return (
-    <main>
+    <div className="workspace">
       <header>
         <div><h1>Migration QA</h1><p>Реестр проверок перед переносом сайта</p></div>
         <button disabled={!remaining || save.isPending} onClick={() => exportReport(entries)}>Скачать отчёт CSV</button>
@@ -154,8 +177,9 @@ export function App() {
 
         <SeoImport entries={entries} busy={busy} save={saveEntries} />
         <SitemapPanel entries={entries} />
+        <RunHistory project={project} revision={registry.data.revision} disabled={busy || !entries.length} />
         {save.isError && <p role="alert">{save.error.message}</p>}
       </>}
-    </main>
+    </div>
   );
 }

@@ -19,9 +19,9 @@ export function redirectCheckingEnabled() {
   return allowedHosts.size > 0;
 }
 
-async function requestHeaders(url, signal) {
+async function requestHeaders(url, signal, projectHosts) {
   if (!['http:', 'https:'].includes(url.protocol) || url.port || url.username ||
-      url.password || isIP(url.hostname) || !allowedHosts.has(url.hostname)) {
+      url.password || isIP(url.hostname) || !allowedHosts.has(url.hostname) || (projectHosts !== null && !projectHosts.includes(url.hostname))) {
     throw new Error('Домен, протокол или порт не разрешён для проверки');
   }
   signal.throwIfAborted();
@@ -60,7 +60,7 @@ async function requestHeaders(url, signal) {
   });
 }
 
-export async function inspectRedirect(entry, cancellation) {
+export async function inspectRedirect(entry, cancellation, projectHosts) {
   const signal = AbortSignal.any([cancellation, AbortSignal.timeout(8000)]);
   const hops = [];
   const checkedAt = new Date().toISOString();
@@ -70,7 +70,7 @@ export async function inspectRedirect(entry, cancellation) {
       url.hash = '';
       if (hops.some(hop => hop.url === url.href)) throw new Error('Циклический редирект');
       if (url.href.length > 4096) throw new Error('Слишком длинный URL в цепочке');
-      const { status, location } = await requestHeaders(url, signal);
+      const { status, location } = await requestHeaders(url, signal, projectHosts);
       hops.push({ url: url.href, status });
       if (!redirectStatuses.has(status)) {
         const target = new URL(entry.new_url);

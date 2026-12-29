@@ -1,9 +1,8 @@
 import { defineConfig } from 'vite';
-import { createHash } from 'node:crypto';
+import { openStorage } from './storage.mjs';
+import { mountProjectApi, projectFromRequest } from './project-api.mjs';
 import { inspectRedirect, redirectCheckingEnabled } from './redirects.mjs';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
-import { join } from 'node:path';
 const dataDir = process.env.MIGRATION_QA_DATA ?? 'data';
 
 const address = z.string().max(4096).url().refine(value => {
@@ -37,20 +36,6 @@ const registry = z.array(z.object({
   }).optional(),
 })).max(5000);
 
-function readRegistry() {
-  try {
-    const raw = readFileSync(join(dataDir, 'registry.json'), 'utf8');
-    return { entries: registry.parse(JSON.parse(raw)), revision: revisionOf(raw) };
-  } catch (error) {
-    if (error.code === 'ENOENT') return { entries: [], revision: revisionOf('[]') };
-    throw error;
-  }
-}
-
-function revisionOf(raw) {
-  return '"' + createHash('sha256').update(raw).digest('hex') + '"';
-}
-
 function acceptsJson(req) {
   return req.headers.origin === 'http://' + req.headers.host &&
     req.headers['content-type'] === 'application/json';
@@ -59,6 +44,9 @@ function acceptsJson(req) {
 const runningChecks = new Set();
 
 function mountApi(server) {
+  const store = openStorage(dataDir, value => registry.parse(value));
+  server.httpServer?.once('close', () => store.close());
+  mountProjectApi(server, store, acceptsJson);
   server.middlewares.use('/api/redirects', async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
@@ -88,9 +76,10 @@ function mountApi(server) {
         return respond(400, { error: 'Некорректный JSON' });
       }
       if (!parsed.success) return respond(400, { error: 'Некорректный идентификатор' });
-      const entry = readRegistry().entries.find(row => row.id === parsed.data.id);
+      const project = store.readRegistry(projectFromRequest(req));
+      const entry = project?.entries.find(row => row.id === parsed.data.id);
       if (!entry) return respond(404, { error: 'Страница не найдена' });
-      return respond(200, await inspectRedirect(entry, abort.signal));
+      return respond(200, await inspectRedirect(entry, abort.signal, project.hosts));
     } catch {
       return respond(500, { error: 'Проверка завершилась ошибкой' });
     } finally {
@@ -107,7 +96,9 @@ function mountApi(server) {
     };
     try {
       if (req.method === 'GET') {
-        const { entries, revision } = readRegistry();
+        const current = store.readRegistry(projectFromRequest(req));
+        if (!current) return respond(404, { error: 'Проект не найден' });
+        const { entries, revision } = current;
         res.setHeader('ETag', revision);
         return respond(200, entries);
       }
@@ -135,15 +126,13 @@ function mountApi(server) {
           new Set(entries.map(row => row.id)).size !== entries.length) {
         return respond(400, { error: 'В реестре есть дубликаты' });
       }
-      if (req.headers['if-match'] !== readRegistry().revision) {
+      const project = projectFromRequest(req);
+      const expected = req.headers['if-match'];
+      const revision = typeof expected === 'string' && store.saveRegistry(project, expected, entries);
+      if (!revision) {
         return respond(412, { error: 'Реестр изменился. Проверьте обновлённые данные и повторите действие.' });
       }
-      const raw = JSON.stringify(entries);
-      mkdirSync(dataDir, { recursive: true });
-      // Замена файла оставляет предыдущий реестр целым при ошибке записи.
-      writeFileSync(join(dataDir, 'registry.tmp'), raw);
-      renameSync(join(dataDir, 'registry.tmp'), join(dataDir, 'registry.json'));
-      res.setHeader('ETag', revisionOf(raw));
+      res.setHeader('ETag', revision);
       return respond(200, entries);
     } catch {
       return respond(500, { error: 'Не удалось прочитать или сохранить реестр' });
