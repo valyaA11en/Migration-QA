@@ -1,6 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
+test.beforeEach(async ({ request, baseURL }) => {
+  const current = await request.get('/api/registry');
+  const cleared = await request.put('/api/registry', {
+    headers: { Origin: new URL(baseURL ?? 'http://127.0.0.1:4175').origin, 'If-Match': current.headers().etag },
+    data: [],
+  });
+  expect(cleared.ok()).toBe(true);
+});
+
 test('импорт, расхождение, ручная проверка и отчёт', async ({ page }) => {
   const csv = 'old_url,new_url,folder\nhttps://old.example/contact,https://new.example/contact,О компании';
   const csvInput = page.getByLabel('CSV с адресами');
@@ -48,4 +57,58 @@ test('импорт, расхождение, ручная проверка и о�
   expect(report).toContain('https://old.example/contact');
   expect(report).toContain('Пропали счётчики: Яндекс Метрика');
   expect(report).not.toContain('Проверить доставку заявки');
+});
+
+test('демо, конфликт сохранения и синхронизация реестра', async ({ page }) => {
+  await page.goto('/');
+  const initial = await page.request.get('/api/registry');
+  const previous = await initial.json();
+  const initialTag = initial.headers().etag;
+  await page.getByRole('button', { name: 'Загрузить демо-реестр' }).click();
+  await expect(page.getByText('из 240', { exact: false })).toBeVisible();
+
+  const conflict = await page.request.put('/api/registry', {
+    headers: { Origin: new URL(page.url()).origin, 'If-Match': initialTag },
+    data: previous,
+  });
+  expect(conflict.status()).toBe(412);
+  await page.getByLabel('Поиск').fill('page-2');
+  await page.getByRole('button', { name: 'https://old.example/about/page-2', exact: true }).click();
+  await expect(page.getByText('Не найдены прежние ID: Яндекс Метрика #10001')).toBeVisible();
+
+  await page.getByLabel('Заметка о проверке').fill('Письмо пришло');
+  await page.getByRole('button', { name: 'Сохранить заметку' }).click();
+  await expect(page.getByText('Последняя ручная отметка:', { exact: false })).toBeVisible();
+
+  await page.getByRole('combobox', { name: /^Режим импорта/ }).selectOption('sync');
+  await page.getByLabel('CSV с адресами').setInputFiles({
+    name: 'sync.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('old_url,new_url,folder\nhttps://old.example/about/page-2,https://new.example/changed,about'),
+  });
+  await expect(page.getByText('Изменённые: 1')).toBeVisible();
+  await expect(page.getByText('Пропавшие: 239')).toBeVisible();
+  const save = page.getByRole('button', { name: 'Сохранить импорт' });
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Удалить страницы, которых нет в CSV').check();
+  await save.click();
+  await expect(page.getByRole('link', { name: 'https://new.example/changed' })).toBeVisible();
+  await expect(page.getByText('Нужны оба HTML-снимка')).toBeVisible();
+  await expect(page.getByLabel('Заметка о проверке')).toHaveValue('');
+
+  await page.getByRole('button', { name: 'Проверить все редиректы' }).click();
+  await expect(page.getByText('Укажите разрешённые домены в MIGRATION_QA_REDIRECT_HOSTS', { exact: false })).toBeVisible();
+
+  await page.route('**/api/redirects', route => route.fulfill({
+    json: {
+      checkedAt: '2026-12-29T10:00:00.000Z',
+      verdict: 'issue',
+      hops: [{ url: 'https://old.example/about/page-2', status: 301 }, { url: 'https://new.example/', status: 200 }],
+      reason: 'Итоговый адрес отличается',
+    },
+  }));
+  await page.getByRole('button', { name: 'Проверить все редиректы' }).click();
+  await page.getByText('HTTP-цепочка', { exact: false }).click();
+  await expect(page.getByText('Итоговый адрес отличается', { exact: true })).toBeVisible();
+  await expect(page.getByText('301 · https://old.example/about/page-2')).toBeVisible();
 });
