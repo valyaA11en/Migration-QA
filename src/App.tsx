@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { requestRegistry } from './api';
-import { exportReport, findings, previewCsv, type Entry } from './registry';
+import { RegistryConflict, requestRegistry } from './api';
+import { ImportPanel } from './ImportPanel';
+import { createDemo } from './demo';
+import { inspectFolder } from './batch';
+import { exportReport, findings, type Entry } from './registry';
 import { Comparison } from './Comparison';
 
 const queryKey = ['registry'];
@@ -12,16 +15,19 @@ export function App() {
   const client = useQueryClient();
   const registry = useQuery({ queryKey, queryFn: ({ signal }) => requestRegistry(signal) });
   const save = useMutation({
-    mutationFn: (entries: Entry[]) => requestRegistry(undefined, entries),
+    mutationFn: (update: { entries: Entry[]; revision: string }) => requestRegistry(undefined, update),
+    onError: error => {
+      if (error instanceof RegistryConflict) return client.invalidateQueries({ queryKey });
+    },
     onMutate: () => client.cancelQueries({ queryKey }),
-    onSuccess: entries => client.setQueryData(queryKey, entries),
+    onSuccess: result => client.setQueryData(queryKey, result),
   });
   const [params, setParams] = useSearchParams();
-  const [source, setSource] = useState('');
-  const [fileError, setFileError] = useState('');
-  const [reading, setReading] = useState(false);
-  const entries = registry.data ?? [];
-  const preview = source ? previewCsv(source, entries) : null;
+  const batchController = useRef<AbortController | null>(null);
+  const [batch, setBatch] = useState<{ total: number; completed: number; running: boolean; message?: string }>();
+  useEffect(() => () => batchController.current?.abort(), []);
+  const entries = registry.data?.entries ?? [];
+  const busy = save.isPending || !!batch?.running;
   const search = params.get('q') ?? '';
   const folder = params.get('folder') ?? '';
   const status = params.get('status') ?? '';
@@ -47,21 +53,32 @@ export function App() {
     setParams(next, { replace: key === 'q' });
   }
 
-  async function readCsv(file?: File) {
-    if (!file) return;
-    setReading(true);
-    setFileError('');
-    setSource('');
-    try {
-      if (file.size > 2 * 1024 * 1024) throw new Error('CSV должен быть меньше 2 МБ');
-      const content = await file.text();
-      if (!content.trim()) throw new Error('CSV пуст');
-      setSource(content);
-    } catch (error) {
-      setFileError(error instanceof Error ? error.message : 'Не удалось прочитать файл');
-    } finally {
-      setReading(false);
-    }
+  function saveEntries(next: Entry[], onSuccess?: () => void) {
+    if (!registry.data) return;
+    save.mutate({ entries: next, revision: registry.data.revision }, { onSuccess });
+  }
+
+  async function runBatch() {
+    if (busy || batchController.current) return;
+    const scope = entries.filter(row => !folder || row.folder === folder);
+    if (!scope.length) return;
+    const controller = new AbortController();
+    batchController.current = controller;
+    setBatch({ total: scope.length, completed: 0, running: true });
+    const { results, failure } = await inspectFolder(scope, controller.signal, completed => {
+      setBatch({ total: scope.length, completed, running: true });
+    });
+    batchController.current = null;
+    setBatch({
+      total: scope.length,
+      completed: results.size,
+      running: false,
+      message: failure ?? (controller.signal.aborted ? 'Проверка остановлена' : 'Проверка завершена'),
+    });
+    if (results.size) saveEntries(entries.map(row => {
+      const result = results.get(row.id);
+      return result ? { ...row, redirect: result.verdict, redirectCheck: result } : row;
+    }));
   }
 
   return (
@@ -73,24 +90,8 @@ export function App() {
       {registry.isPending && <p role="status">Загружаем реестр…</p>}
       {registry.isError && <p role="alert">{registry.error.message} <button onClick={() => registry.refetch()}>Повторить</button></p>}
       {registry.isSuccess && <>
-        <section className="panel import">
-          <h2>Импорт реестра</h2>
-          <label>CSV с адресами <input type="file" accept=".csv,text/csv" disabled={reading || save.isPending}
-            onChange={event => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              void readCsv(file);
-            }} /></label>
-          {fileError && <p role="alert">{fileError}</p>}
-          {preview && <div>
-            <p>Готово к импорту: {preview.entries.length}. Ошибок: {preview.errors.length}.</p>
-            {!!preview.errors.length && <ul className="errors">{preview.errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
-            <button disabled={!preview.entries.length || !!preview.errors.length || save.isPending}
-              onClick={() => save.mutate([...entries, ...preview.entries.map(row => ({ ...row, id: crypto.randomUUID() }))], { onSuccess: () => setSource('') })}>
-              Сохранить импорт
-            </button>
-          </div>}
-        </section>
+        <ImportPanel entries={entries} busy={busy} save={saveEntries} />
+        {!entries.length && <button disabled={busy} onClick={() => saveEntries(createDemo())}>Загрузить демо-реестр</button>}
 
         <section className="panel">
           <h2>Страницы</h2>
@@ -105,6 +106,15 @@ export function App() {
               <option value="">Все статусы</option><option value="pending">Нужно проверить</option><option value="done">Проверено</option>
             </select></label>
           </div>
+          <div className="batch">
+            <button disabled={busy || !entries.some(row => !folder || row.folder === folder)}
+              onClick={() => void runBatch()}>{folder ? 'Проверить редиректы в папке' : 'Проверить все редиректы'}</button>
+            {batch?.running && <button onClick={() => batchController.current?.abort()}>Остановить</button>}
+            {batch && <p role="status">{batch.completed} из {batch.total}. {batch.message}</p>}
+          </div>
+          {selected && <Comparison key={selected.id + selected.new_url} entry={selected} busy={busy}
+            close={() => changeParam('entry', '')}
+            update={entry => saveEntries(entries.map(row => row.id === entry.id ? entry : row))} />}
           <div className="table-scroll">
             <table>
               <thead><tr><th>Страница</th><th>Папка</th><th>Формы</th><th>Счётчики</th><th>Редирект</th><th>Статус</th></tr></thead>
@@ -128,9 +138,7 @@ export function App() {
           </nav>}
         </section>
 
-        {selected && <Comparison key={selected.id} entry={selected} busy={save.isPending}
-          close={() => changeParam('entry', '')}
-          update={entry => save.mutate(entries.map(row => row.id === entry.id ? entry : row))} />}
+
         {save.isError && <p role="alert">{save.error.message}</p>}
       </>}
     </main>

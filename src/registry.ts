@@ -9,6 +9,16 @@ export type Entry = {
   after?: Snapshot;
   redirect?: 'ok' | 'issue';
   delivery?: 'ok' | 'issue';
+  note?: string;
+  reviewedAt?: string;
+  redirectCheck?: RedirectCheck;
+};
+
+export type RedirectCheck = {
+  checkedAt: string;
+  hops: { url: string; status: number }[];
+  verdict: 'ok' | 'issue';
+  reason: string;
 };
 
 export type Snapshot = { forms: number; counters: string[] };
@@ -19,8 +29,14 @@ export function findings(entry: Entry): string[] {
   if (!before || !after) issues.push('Нужны оба HTML-снимка');
   if (before && after) {
     if (before.forms !== after.forms) issues.push('Изменилось количество форм');
-    const missing = before.counters.filter(counter => !after.counters.includes(counter));
+    const providerOf = (counter: string) => counter.split(' #')[0];
+    const missing = before.counters.filter(counter =>
+      !after.counters.some(candidate => providerOf(candidate) === providerOf(counter)));
+    const wrongIds = before.counters.filter(counter => counter.includes(' #') &&
+      after.counters.some(candidate => providerOf(candidate) === providerOf(counter)) &&
+      !after.counters.includes(counter));
     if (missing.length) issues.push('Пропали счётчики: ' + missing.join(', '));
+    if (wrongIds.length) issues.push('Не найдены прежние ID: ' + wrongIds.join(', '));
   }
   if (redirect !== 'ok') issues.push(redirect ? 'Ошибка редиректа' : 'Проверить редирект');
   if ((before?.forms || after?.forms || delivery) && delivery !== 'ok') {
@@ -57,7 +73,6 @@ export function previewCsv(source: string, existing: Entry[]) {
       if (seen.has(old_url)) throw new Error('Дубликат старого URL');
       seen.add(old_url);
       entries.push({
-
         old_url,
         new_url,
         folder: row.folder?.trim() || new URL(old_url).pathname.split('/')[1] || '/',
@@ -72,11 +87,16 @@ export function previewCsv(source: string, existing: Entry[]) {
 export function exportReport(entries: Entry[]) {
   const rows = entries.flatMap(entry => {
     const issues = findings(entry);
-    return issues.length ? [[entry.old_url, entry.new_url, entry.folder, issues.join(' · ')]] : [];
+    if (!issues.length) return [];
+    const chain = entry.redirectCheck?.hops.map(hop => hop.status + ' ' + hop.url).join(' → ');
+    return [[
+      entry.old_url, entry.new_url, entry.folder, issues.join(' · '),
+      entry.note ?? '', entry.reviewedAt ?? '', entry.redirectCheck?.reason ?? '', chain ?? '',
+    ]];
   });
   // Табличный редактор может выполнить формулу из импортированной ячейки.
   const csv = Papa.unparse({
-    fields: ['old_url', 'new_url', 'folder', 'issues'],
+    fields: ['old_url', 'new_url', 'folder', 'issues', 'note', 'reviewed_at', 'redirect_result', 'redirect_chain'],
     data: rows,
   }, { escapeFormulae: true });
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
